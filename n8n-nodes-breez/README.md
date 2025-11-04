@@ -1,10 +1,10 @@
 # n8n-nodes-breez
 
-This is an n8n community node that lets you interact with Breez Lightning wallet in your n8n workflows via the Breez MCP server.
+This is an n8n community node that lets you interact with the Breez Lightning wallet directly using the Breez Spark SDK in your n8n workflows.
 
 [n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/reference/license/) workflow automation platform.
 
-[Breez](https://breez.technology) provides Lightning Network functionality through their SDK.
+[Breez](https://breez.technology) provides Lightning Network functionality through their Spark SDK - a self-custodial, end-to-end solution for integrating Lightning payments.
 
 ## Installation
 
@@ -41,31 +41,22 @@ Then restart n8n.
 
 ## Prerequisites
 
-Before using this node, you need to have the Breez MCP server running in HTTP mode:
+Before using this node, you need:
 
-1. Set up the Breez MCP server (see the main project README)
-2. Configure it to run in HTTP mode:
-   ```bash
-   export BREEZ_TRANSPORT_MODE=http
-   export BREEZ_HTTP_HOST=0.0.0.0
-   export BREEZ_HTTP_PORT=8000
-   export BREEZ_HTTP_PATH=/mcp
-   ```
-3. Start the server:
-   ```bash
-   python -m src.main
-   ```
-
-The server should be accessible at `http://localhost:8000/mcp`
+1. **Breez API Key**: Request a free API key at https://breez.technology/request-api-key/
+2. **Wallet Mnemonic**: A 12-word BIP39 mnemonic seed phrase for your Lightning wallet
+3. **Writable Storage Directory**: A directory where the node can store wallet data (default: `/tmp/breez-n8n`)
 
 ## Credentials
 
 This node requires Breez API credentials. You'll need to configure:
 
-- **MCP Server URL**: The base URL of your running Breez MCP server (e.g., `http://localhost:8000`)
-- **MCP Endpoint Path**: The MCP endpoint path (default: `/mcp`)
+- **API Key**: Your Breez API key (required)
+- **Mnemonic**: 12-word seed phrase for your wallet (required)
+- **Network**: Choose between Mainnet or Testnet (default: Mainnet)
+- **Storage Directory**: Path where wallet data is stored (default: `/tmp/breez-n8n`)
 
-The credential configuration includes a connection test that verifies the MCP server is running and healthy.
+The credential configuration includes validation to ensure the mnemonic is exactly 12 words.
 
 ## Operations
 
@@ -73,38 +64,117 @@ This node supports the following operations:
 
 ### Get Balance
 Get comprehensive wallet balance information including:
-- Available balance
+- Available balance in satoshis
 - Pending incoming/outgoing amounts
 - Maximum payable/receivable amounts
-- Total fees paid
+- Formatted balance string
+
+**Returns:**
+```json
+{
+  "balance_sat": 100000,
+  "pending_incoming_sat": 0,
+  "pending_outgoing_sat": 0,
+  "max_payable_sat": 95000,
+  "max_receivable_sat": 500000,
+  "balance_formatted": "100,000 sats"
+}
+```
 
 ### Get Node Info
 Retrieve detailed node information including:
 - Node ID
 - Network (mainnet/testnet)
-- Channel count and status
 - Balance information
+- Maximum payment capabilities
 - Sync status
-- Capabilities and limits
+
+**Returns:**
+```json
+{
+  "node_id": "03abc...",
+  "network": "mainnet",
+  "balance_sat": 100000,
+  "pending_incoming_sat": 0,
+  "pending_outgoing_sat": 0,
+  "max_payable_sat": 95000,
+  "max_receivable_sat": 500000,
+  "synced": true
+}
+```
 
 ### Send Payment
-Send a Lightning payment using a BOLT11 invoice:
-- **Invoice**: The BOLT11 invoice to pay (required)
+Send a Lightning payment with multiple payment methods:
 
-Returns payment details including status, amount, fees, and payment hash.
+**Parameters:**
+- **Invoice**: The payment request (BOLT11 invoice, Bitcoin address, or Spark address) (required)
+- **Payment Method**: Choose from:
+  - Lightning (BOLT11) - Traditional Lightning Network payment
+  - On-Chain (Bitcoin Address) - Bitcoin on-chain transaction
+  - Spark Network - Spark Layer 2 payment
+- **Timeout**: Payment completion timeout in seconds (BOLT11 only, default: 10)
+- **Confirmation Speed**: Fast/Medium/Slow (On-chain only, affects fees)
+
+**Returns:**
+```json
+{
+  "status": "success",
+  "message": "Payment sent successfully",
+  "id": "payment_id",
+  "timestamp": 1699999999,
+  "amount_sat": 1000,
+  "fees_sat": 10,
+  "payment_type": "Send",
+  "destination": "destination_pubkey",
+  "tx_id": "transaction_id"
+}
+```
 
 ### Create Invoice
 Generate a BOLT11 Lightning invoice:
-- **Amount (Sats)**: Amount in satoshis (required)
+
+**Parameters:**
+- **Amount (Sats)**: Amount in satoshis (required, minimum: 1)
 - **Description**: Payment description (optional, default: "n8n Payment")
 
-Returns the invoice string, payment hash, and other invoice details.
+**Returns:**
+```json
+{
+  "status": "success",
+  "message": "Invoice created successfully",
+  "invoice": "lnbc1000n1...",
+  "amount_sat": 1000,
+  "description": "n8n Payment",
+  "fee_sat": 0
+}
+```
 
 ### List Payments
-List recent payment history:
-- **Limit**: Number of payments to return (1-100, default: 10)
+List recent payment history with full details:
 
-Returns an array of payment records with full details including type (sent/received), amounts, fees, timestamps, and payment metadata.
+**Parameters:**
+- **Limit**: Number of payments to return (1-100, default: 10)
+- **Sort Ascending**: Sort oldest first (default: false - newest first)
+
+**Returns:**
+```json
+{
+  "payments": [
+    {
+      "id": "payment_id",
+      "timestamp": 1699999999,
+      "amount_sat": 1000,
+      "fees_sat": 10,
+      "payment_type": "PaymentType.SEND",
+      "status": "completed",
+      "destination": "destination_pubkey",
+      "tx_id": "transaction_id",
+      "type": "sent"
+    }
+  ],
+  "total_count": 1
+}
+```
 
 ## Usage Examples
 
@@ -112,61 +182,157 @@ Returns an array of payment records with full details including type (sent/recei
 
 Create a workflow that:
 1. Uses "Get Balance" to check available funds
-2. Evaluates if balance is sufficient
-3. If yes, proceeds to "Send Payment"
+2. Uses an IF node to evaluate if balance is sufficient
+3. If yes, proceeds to "Send Payment" with the invoice
 4. Sends a notification with the result
 
 ### Example 2: Automated Invoice Generation
 
 Create a workflow that:
-1. Receives a webhook with amount and description
+1. Receives a webhook with `amount` and `description` parameters
 2. Uses "Create Invoice" to generate a Lightning invoice
-3. Returns the invoice to the caller or sends it via email/chat
+3. Returns the invoice via webhook response or sends it via email/Telegram
 
-### Example 3: Payment Monitoring
+### Example 3: Payment Monitoring Dashboard
 
 Create a workflow that:
-1. Periodically uses "List Payments" to fetch recent transactions
-2. Filters for new payments since last check
-3. Sends notifications for new received payments
-4. Updates a database or spreadsheet with payment records
+1. Runs on a schedule (e.g., every 5 minutes)
+2. Uses "List Payments" to fetch recent transactions
+3. Filters for new payments since last check
+4. Sends notifications for new received payments
+5. Updates a database or Google Sheets with payment records
 
 ### Example 4: Conditional Lightning Payments
 
 Create a workflow that:
-1. Monitors a condition (e.g., time of day, external API response)
-2. When condition is met, uses "Create Invoice" or "Send Payment"
-3. Logs the transaction details
+1. Monitors an external condition (API, database, time-based trigger)
+2. When condition is met, uses "Create Invoice" for incoming payments
+3. Or uses "Send Payment" for outgoing automated payments
+4. Logs all transactions to a database
+
+### Example 5: Multi-Network Payment Router
+
+Create a workflow that:
+1. Receives payment request with amount and destination
+2. Uses "Get Balance" to check available funds
+3. Intelligently chooses payment method based on:
+   - Amount (Lightning for small, on-chain for large)
+   - Urgency (Spark for instant, Lightning for medium, on-chain for slow)
+4. Executes payment with optimal settings
 
 ## Architecture
 
-This n8n node communicates with the Breez MCP server via JSON-RPC over HTTP. The MCP server handles all Lightning Network operations using the Breez SDK, while the n8n node provides a user-friendly interface for workflow automation.
+This n8n node directly integrates the Breez Spark SDK, providing native Lightning Network functionality without requiring any external servers or services beyond the Breez infrastructure.
 
 ```
-n8n Workflow → Breez n8n Node → MCP Server (HTTP) → Breez SDK → Lightning Network
+n8n Workflow → Breez n8n Node → Breez Spark SDK → Lightning/Bitcoin/Spark Network
 ```
+
+### Key Features
+
+- **Native SDK Integration**: Direct use of Breez Spark SDK for maximum performance
+- **Self-Custodial**: You control your keys via the mnemonic
+- **Multi-Network Support**: Lightning, Bitcoin on-chain, and Spark Layer 2
+- **Automatic Connection Caching**: SDK connections are cached per workflow execution
+- **Comprehensive Error Handling**: Detailed error messages for troubleshooting
+
+## Technical Details
+
+### SDK Connection Management
+
+The node uses an intelligent caching mechanism to reuse SDK connections across multiple operations within the same workflow execution. This improves performance and reduces initialization overhead.
+
+### Storage Requirements
+
+The Breez SDK requires persistent storage for wallet data. Ensure the storage directory:
+- Is writable by the n8n process
+- Has sufficient space (typically < 100MB)
+- Is backed up regularly (contains wallet state)
+
+### Network Selection
+
+- **Testnet**: Use for development and testing with test Bitcoin
+- **Mainnet**: Use for production with real Bitcoin
+
+⚠️ **Warning**: Always test thoroughly on testnet before using mainnet!
+
+## Security Considerations
+
+1. **Mnemonic Security**: Your 12-word mnemonic controls your funds. Store it securely!
+2. **API Key Protection**: Keep your Breez API key confidential
+3. **Storage Directory**: Ensure proper file permissions on the storage directory
+4. **Network Isolation**: Consider running n8n in a secure environment
+5. **Backup Strategy**: Regularly backup your mnemonic and storage directory
 
 ## Compatibility
 
-- n8n version: 1.0.0+
-- Requires Breez MCP server running in HTTP mode
+- **n8n version**: 1.0.0+
+- **Node.js version**: 16.0.0+
+- **Breez Spark SDK**: 0.3.5-rc1+
+
+## Troubleshooting
+
+### SDK Connection Fails
+
+- Verify your API key is valid
+- Check that your mnemonic is exactly 12 words
+- Ensure the storage directory is writable
+- Check network connectivity
+
+### Payment Failures
+
+- Verify sufficient balance (use Get Balance operation)
+- Check that the invoice/address is valid
+- For on-chain payments, ensure adequate fees
+- For Lightning, check channel capacity
+
+### Storage Issues
+
+- Ensure the storage directory exists and is writable
+- Check disk space availability
+- Verify file permissions
 
 ## Resources
 
 - [n8n community nodes documentation](https://docs.n8n.io/integrations/community-nodes/)
-- [Breez SDK documentation](https://breez.technology)
-- [Breez MCP Server](https://github.com/breez/breez-mcp)
+- [Breez SDK documentation](https://sdk-doc-spark.breez.technology/)
+- [Breez Technology](https://breez.technology)
+- [Request Breez API Key](https://breez.technology/request-api-key/)
+
+## Development
+
+To contribute or modify this node:
+
+```bash
+# Install dependencies
+npm install
+
+# Build
+npm run build
+
+# Watch mode for development
+npm run dev
+
+# Lint
+npm run lint
+
+# Format
+npm run format
+```
 
 ## Version History
 
 ### 0.1.0
-- Initial release
-- Support for all basic Breez operations:
+- Initial release with native Breez Spark SDK integration
+- Support for all core Breez operations:
   - Get Balance
   - Get Node Info
-  - Send Payment
+  - Send Payment (Lightning, On-chain, Spark)
   - Create Invoice
   - List Payments
+- Multi-network support (Mainnet/Testnet)
+- Intelligent SDK connection caching
+- Comprehensive error handling
 
 ## License
 
@@ -174,5 +340,11 @@ MIT
 
 ## Support
 
-For issues related to the n8n node, please open an issue in the repository.
-For issues related to the Breez MCP server or SDK, please refer to the [Breez documentation](https://breez.technology).
+For issues related to:
+- **The n8n node**: Open an issue in this repository
+- **Breez SDK**: Check [Breez SDK documentation](https://sdk-doc-spark.breez.technology/)
+- **n8n platform**: Visit [n8n community](https://community.n8n.io/)
+
+## Disclaimer
+
+This is a community-developed integration. Use at your own risk. Always test on testnet before using real funds. The developers are not responsible for any loss of funds.

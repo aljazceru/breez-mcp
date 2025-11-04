@@ -54,5 +54,7 @@
 	"peerDependencies": {
 		"n8n-workflow": "*"
 	},
-	"dependencies": {}
+	"dependencies": {
+		"@breeztech/breez-sdk-spark": "^0.3.5-rc1"
+	}
 }
